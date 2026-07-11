@@ -38,10 +38,15 @@ export async function deleteTodo(id: string) {
   revalidatePath("/");
 }
 
-export async function updateTodoTitle(id: string, title: string) {
+export async function updateTodo(
+  id: string,
+  title: string,
+  time_of_day?: string | null,
+  duration_minutes = 30
+) {
   const { error } = await supabase
     .from("todos")
-    .update({ title: title.trim() })
+    .update({ title: title.trim(), time_of_day: time_of_day ?? null, duration_minutes })
     .eq("id", id);
 
   if (error) throw new Error(error.message);

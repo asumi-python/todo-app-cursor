@@ -1,28 +1,17 @@
 "use client";
 
 import { useTransition, useState, useRef, useEffect } from "react";
-import { Todo, TimeOfDay } from "@/lib/types";
-import { addTodo, toggleTodo, deleteTodo, updateTodoTitle } from "@/app/actions";
+import { Todo } from "@/lib/types";
+import { addTodo, toggleTodo, deleteTodo, updateTodo } from "@/app/actions";
 
 type DeleteConfirmState = { id: string; text: string } | null;
 type Tab = "list" | "schedule" | "weekly";
 
-const BUCKET_START: Record<TimeOfDay, number> = { 朝: 6 * 60, 昼: 12 * 60, 夜: 18 * 60 };
-const BUCKET_LABEL: Record<TimeOfDay, string> = {
-  朝: "朝 (06:00〜)",
-  昼: "昼 (12:00〜)",
-  夜: "夜 (18:00〜)",
-};
-const BUCKET_STYLE: Record<TimeOfDay, string> = {
-  朝: "border-amber-200 bg-amber-50 dark:border-amber-700 dark:bg-amber-900/20",
-  昼: "border-blue-200 bg-blue-50 dark:border-blue-700 dark:bg-blue-900/20",
-  夜: "border-purple-200 bg-purple-50 dark:border-purple-700 dark:bg-purple-900/20",
-};
-const BUCKET_HEADING: Record<TimeOfDay, string> = {
-  朝: "text-amber-700 dark:text-amber-400",
-  昼: "text-blue-700 dark:text-blue-400",
-  夜: "text-purple-700 dark:text-purple-400",
-};
+function parseTimeToMinutes(t: string): number {
+  const [h, m] = t.split(":").map(Number);
+  if (isNaN(h) || isNaN(m)) return 0;
+  return h * 60 + m;
+}
 
 function formatTime(totalMinutes: number): string {
   const h = Math.floor(totalMinutes / 60) % 24;
@@ -33,12 +22,14 @@ function formatTime(totalMinutes: number): string {
 export default function TodoList({ initialTodos }: { initialTodos: Todo[] }) {
   const [todos, setTodos] = useState<Todo[]>(initialTodos);
   const [inputText, setInputText] = useState("");
-  const [timeOfDay, setTimeOfDay] = useState<TimeOfDay | "">("");
+  const [timeOfDay, setTimeOfDay] = useState("");
   const [durationMinutes, setDurationMinutes] = useState(30);
   const [isPending, startTransition] = useTransition();
   const [confirmDelete, setConfirmDelete] = useState<DeleteConfirmState>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState("");
+  const [editingTime, setEditingTime] = useState("");
+  const [editingDuration, setEditingDuration] = useState(30);
   const [activeTab, setActiveTab] = useState<Tab>("list");
   const confirmRef = useRef<HTMLDivElement>(null);
   const editInputRef = useRef<HTMLInputElement>(null);
@@ -117,32 +108,39 @@ export default function TodoList({ initialTodos }: { initialTodos: Todo[] }) {
   function startEdit(todo: Todo) {
     setEditingId(todo.id);
     setEditingText(todo.title);
+    setEditingTime(todo.time_of_day ?? "");
+    setEditingDuration(todo.duration_minutes);
   }
 
   function cancelEdit() {
     setEditingId(null);
     setEditingText("");
+    setEditingTime("");
+    setEditingDuration(30);
   }
 
   function saveEdit(id: string) {
     const text = editingText.trim();
     if (!text) { cancelEdit(); return; }
-    setTodos((prev) => prev.map((t) => (t.id === id ? { ...t, title: text } : t)));
+    const tod = editingTime || null;
+    const dur = editingDuration;
+    setTodos((prev) =>
+      prev.map((t) =>
+        t.id === id ? { ...t, title: text, time_of_day: tod, duration_minutes: dur } : t
+      )
+    );
     setEditingId(null);
     startTransition(async () => {
-      await updateTodoTitle(id, text);
+      await updateTodo(id, text, tod, dur);
     });
   }
 
-  // 時間割: 時間帯ごとにグループ化
-  const scheduleTodos: Record<TimeOfDay, Todo[]> = { 朝: [], 昼: [], 夜: [] };
-  for (const todo of todos) {
-    if (todo.time_of_day === "朝" || todo.time_of_day === "昼" || todo.time_of_day === "夜") {
-      scheduleTodos[todo.time_of_day].push(todo);
-    }
-  }
+  // 時間割: time_of_day が設定されているタスクを時刻順に並べる
+  const scheduleTasks = todos
+    .filter((t) => t.time_of_day)
+    .sort((a, b) => parseTimeToMinutes(a.time_of_day!) - parseTimeToMinutes(b.time_of_day!));
 
-  // 週間振り返り: 直近7日間に完了したタスク
+  // 週間振り返り
   const cutoff = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
   const weeklyDone = todos.filter(
     (t) => t.is_completed && t.completed_at && new Date(t.completed_at) >= cutoff
@@ -190,18 +188,15 @@ export default function TodoList({ initialTodos }: { initialTodos: Todo[] }) {
             追加
           </button>
         </div>
-        {/* 時間帯・所要時間 */}
-        <div className="flex gap-2">
-          <select
+        {/* 開始時刻・所要時間 */}
+        <div className="flex gap-2 items-center">
+          <input
+            type="time"
             value={timeOfDay}
-            onChange={(e) => setTimeOfDay(e.target.value as TimeOfDay | "")}
-            className="flex-1 rounded-lg border border-gray-300 px-3 py-2 text-sm outline-none transition focus:border-blue-500 dark:border-gray-600 dark:bg-gray-800 dark:text-white"
-          >
-            <option value="">時間帯（任意）</option>
-            <option value="朝">朝</option>
-            <option value="昼">昼</option>
-            <option value="夜">夜</option>
-          </select>
+            onChange={(e) => setTimeOfDay(e.target.value)}
+            className="rounded-lg border border-gray-300 px-3 py-2 text-sm outline-none transition focus:border-blue-500 dark:border-gray-600 dark:bg-gray-800 dark:text-white"
+          />
+          <span className="text-xs text-gray-400 dark:text-gray-500">から</span>
           <div className="flex items-center gap-1.5">
             <input
               type="number"
@@ -214,6 +209,7 @@ export default function TodoList({ initialTodos }: { initialTodos: Todo[] }) {
             />
             <span className="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">分</span>
           </div>
+          <span className="text-xs text-gray-400 dark:text-gray-500">（任意）</span>
         </div>
       </div>
 
@@ -258,85 +254,116 @@ export default function TodoList({ initialTodos }: { initialTodos: Todo[] }) {
               {todos.map((todo) => (
                 <li
                   key={todo.id}
-                  className="flex items-center gap-3 rounded-lg border border-gray-200 bg-white px-4 py-3 shadow-sm transition dark:border-gray-700 dark:bg-gray-800"
+                  className={`rounded-lg border border-gray-200 bg-white px-4 py-3 shadow-sm transition dark:border-gray-700 dark:bg-gray-800 ${
+                    editingId === todo.id ? "flex flex-col gap-2" : "flex items-center gap-3"
+                  }`}
                 >
-                  {/* チェックボックス */}
-                  <button
-                    onClick={() => handleToggle(todo)}
-                    aria-label={todo.is_completed ? "未完了に戻す" : "完了にする"}
-                    className={`flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full border-2 transition
-                      ${todo.is_completed
-                        ? "border-blue-500 bg-blue-500 text-white"
-                        : "border-gray-300 hover:border-blue-400 dark:border-gray-600"
-                      }`}
-                  >
-                    {todo.is_completed && (
-                      <svg className="h-3 w-3" fill="none" viewBox="0 0 12 12" stroke="currentColor" strokeWidth={2.5}>
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M2 6l3 3 5-5" />
-                      </svg>
-                    )}
-                  </button>
-
-                  {/* テキスト or インライン編集フォーム */}
                   {editingId === todo.id ? (
-                    <input
-                      ref={editInputRef}
-                      type="text"
-                      value={editingText}
-                      onChange={(e) => setEditingText(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") saveEdit(todo.id);
-                        if (e.key === "Escape") cancelEdit();
-                      }}
-                      className="flex-1 rounded border border-blue-400 px-2 py-0.5 text-sm outline-none ring-2 ring-blue-100 dark:border-blue-500 dark:bg-gray-700 dark:text-white dark:ring-blue-900/40"
-                    />
+                    /* 編集モード */
+                    <>
+                      <div className="flex items-center gap-3">
+                        {/* チェックボックス（編集中は無効） */}
+                        <div className="h-5 w-5 flex-shrink-0 rounded-full border-2 border-gray-200 dark:border-gray-600" />
+                        {/* タイトル編集 */}
+                        <input
+                          ref={editInputRef}
+                          type="text"
+                          value={editingText}
+                          onChange={(e) => setEditingText(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") saveEdit(todo.id);
+                            if (e.key === "Escape") cancelEdit();
+                          }}
+                          className="flex-1 rounded border border-blue-400 px-2 py-0.5 text-sm outline-none ring-2 ring-blue-100 dark:border-blue-500 dark:bg-gray-700 dark:text-white dark:ring-blue-900/40"
+                        />
+                        {/* 保存/取消 */}
+                        <div className="flex gap-1 flex-shrink-0">
+                          <button
+                            onClick={() => saveEdit(todo.id)}
+                            className="rounded px-2 py-1 text-xs font-medium text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-900/30"
+                          >
+                            保存
+                          </button>
+                          <button
+                            onClick={cancelEdit}
+                            className="rounded px-2 py-1 text-xs text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700"
+                          >
+                            取消
+                          </button>
+                        </div>
+                      </div>
+                      {/* 時刻・所要時間の編集行 */}
+                      <div className="flex items-center gap-2 pl-8">
+                        <input
+                          type="time"
+                          value={editingTime}
+                          onChange={(e) => setEditingTime(e.target.value)}
+                          className="rounded border border-gray-300 px-2 py-1 text-xs outline-none focus:border-blue-400 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                        />
+                        <span className="text-xs text-gray-400">から</span>
+                        <input
+                          type="number"
+                          min={5}
+                          max={480}
+                          step={5}
+                          value={editingDuration}
+                          onChange={(e) => setEditingDuration(Number(e.target.value))}
+                          className="w-16 rounded border border-gray-300 px-2 py-1 text-xs outline-none focus:border-blue-400 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                        />
+                        <span className="text-xs text-gray-400">分</span>
+                      </div>
+                    </>
                   ) : (
-                    <span
-                      onClick={() => !todo.is_completed && startEdit(todo)}
-                      title={todo.is_completed ? undefined : "クリックして編集"}
-                      className={`flex-1 text-sm transition ${
-                        todo.is_completed
-                          ? "text-gray-400 line-through dark:text-gray-500"
-                          : "cursor-pointer text-gray-800 hover:text-blue-600 dark:text-gray-200 dark:hover:text-blue-400"
-                      }`}
-                    >
-                      {todo.title}
-                    </span>
-                  )}
-
-                  {/* 時間帯バッジ */}
-                  {todo.time_of_day && (
-                    <span className="flex-shrink-0 text-xs text-gray-400 dark:text-gray-500">
-                      {todo.time_of_day}
-                    </span>
-                  )}
-
-                  {/* 保存/取消 or 削除ボタン */}
-                  {editingId === todo.id ? (
-                    <div className="flex gap-1 flex-shrink-0">
+                    /* 通常モード */
+                    <>
+                      {/* チェックボックス */}
                       <button
-                        onClick={() => saveEdit(todo.id)}
-                        className="rounded px-2 py-1 text-xs font-medium text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-900/30"
+                        onClick={() => handleToggle(todo)}
+                        aria-label={todo.is_completed ? "未完了に戻す" : "完了にする"}
+                        className={`flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full border-2 transition
+                          ${todo.is_completed
+                            ? "border-blue-500 bg-blue-500 text-white"
+                            : "border-gray-300 hover:border-blue-400 dark:border-gray-600"
+                          }`}
                       >
-                        保存
+                        {todo.is_completed && (
+                          <svg className="h-3 w-3" fill="none" viewBox="0 0 12 12" stroke="currentColor" strokeWidth={2.5}>
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M2 6l3 3 5-5" />
+                          </svg>
+                        )}
                       </button>
+
+                      {/* タイトル（クリックで編集） */}
+                      <span
+                        onClick={() => !todo.is_completed && startEdit(todo)}
+                        title={todo.is_completed ? undefined : "クリックして編集"}
+                        className={`flex-1 text-sm transition ${
+                          todo.is_completed
+                            ? "text-gray-400 line-through dark:text-gray-500"
+                            : "cursor-pointer text-gray-800 hover:text-blue-600 dark:text-gray-200 dark:hover:text-blue-400"
+                        }`}
+                      >
+                        {todo.title}
+                      </span>
+
+                      {/* 時刻バッジ */}
+                      {todo.time_of_day && (
+                        <span className="flex-shrink-0 text-xs text-gray-400 dark:text-gray-500">
+                          {todo.time_of_day}
+                        </span>
+                      )}
+
+                      {/* 削除ボタン */}
                       <button
-                        onClick={cancelEdit}
-                        className="rounded px-2 py-1 text-xs text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700"
+                        onClick={() => handleDeleteConfirm(todo)}
+                        aria-label="削除"
+                        className="flex-shrink-0 rounded p-1 text-gray-400 transition hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-900/30"
                       >
-                        取消
+                        <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                        </svg>
                       </button>
-                    </div>
-                  ) : (
-                    <button
-                      onClick={() => handleDeleteConfirm(todo)}
-                      aria-label="削除"
-                      className="flex-shrink-0 rounded p-1 text-gray-400 transition hover:bg-red-50 hover:text-red-500 dark:hover:bg-red-900/30"
-                    >
-                      <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-                      </svg>
-                    </button>
+                    </>
                   )}
                 </li>
               ))}
@@ -347,66 +374,59 @@ export default function TodoList({ initialTodos }: { initialTodos: Todo[] }) {
 
       {/* ── 時間割タブ ── */}
       {activeTab === "schedule" && (
-        <div className="space-y-4">
-          {(["朝", "昼", "夜"] as TimeOfDay[]).map((tod) => {
-            const tasks = scheduleTodos[tod];
-            let cursor = BUCKET_START[tod];
-            return (
-              <div key={tod} className={`rounded-lg border p-4 ${BUCKET_STYLE[tod]}`}>
-                <h2 className={`mb-3 text-sm font-semibold ${BUCKET_HEADING[tod]}`}>
-                  {BUCKET_LABEL[tod]}
-                </h2>
-                {tasks.length === 0 ? (
-                  <p className="text-xs text-gray-400 dark:text-gray-500">タスクなし</p>
-                ) : (
-                  <ul className="space-y-1.5">
-                    {tasks.map((todo) => {
-                      const start = cursor;
-                      cursor += todo.duration_minutes;
-                      return (
-                        <li key={todo.id} className="flex items-center gap-3 text-sm">
-                          <span className="w-12 flex-shrink-0 font-mono text-xs text-gray-500 dark:text-gray-400">
-                            {formatTime(start)}
-                          </span>
-                          <span
-                            className={`flex-1 min-w-0 truncate ${
-                              todo.is_completed
-                                ? "text-gray-400 line-through dark:text-gray-500"
-                                : "text-gray-800 dark:text-gray-200"
-                            }`}
-                          >
-                            {todo.title}
-                          </span>
-                          <span className="flex-shrink-0 text-xs text-gray-400 dark:text-gray-500">
-                            {todo.duration_minutes}分
-                          </span>
-                        </li>
-                      );
-                    })}
-                    <li className="flex items-center gap-3 mt-2 border-t border-gray-200 pt-1.5 dark:border-gray-600">
-                      <span className="w-12 flex-shrink-0 font-mono text-xs text-gray-400 dark:text-gray-500">
-                        {formatTime(cursor)}
-                      </span>
-                      <span className="text-xs text-gray-400 dark:text-gray-500">終了</span>
-                    </li>
-                  </ul>
-                )}
-              </div>
-            );
-          })}
-
-          {Object.values(scheduleTodos).every((arr) => arr.length === 0) && (
+        <>
+          {scheduleTasks.length === 0 ? (
             <div className="py-12 text-center">
               <p className="text-3xl mb-2">🗓️</p>
               <p className="text-sm text-gray-500 dark:text-gray-400">
-                時間帯を設定したタスクがありません
+                時刻を設定したタスクがありません
               </p>
               <p className="text-xs text-gray-400 dark:text-gray-500 mt-1">
-                タスク追加時に時間帯（朝・昼・夜）を選択してください
+                タスク追加時に開始時刻を入力してください
               </p>
             </div>
+          ) : (
+            <ul className="space-y-1">
+              {scheduleTasks.map((todo) => {
+                const startMin = parseTimeToMinutes(todo.time_of_day!);
+                const endMin = startMin + todo.duration_minutes;
+                return (
+                  <li
+                    key={todo.id}
+                    className="flex items-center gap-3 rounded-lg border border-gray-200 bg-white px-4 py-3 shadow-sm dark:border-gray-700 dark:bg-gray-800"
+                  >
+                    <div className="flex-shrink-0 text-center">
+                      <p className="font-mono text-xs font-semibold text-blue-600 dark:text-blue-400">
+                        {todo.time_of_day}
+                      </p>
+                      <p className="font-mono text-xs text-gray-400 dark:text-gray-500">
+                        {formatTime(endMin)}
+                      </p>
+                    </div>
+                    <div className="w-px self-stretch bg-gray-200 dark:bg-gray-600" />
+                    <div className="flex-1 min-w-0">
+                      <p className={`text-sm truncate ${
+                        todo.is_completed
+                          ? "line-through text-gray-400 dark:text-gray-500"
+                          : "text-gray-800 dark:text-gray-200"
+                      }`}>
+                        {todo.title}
+                      </p>
+                      <p className="text-xs text-gray-400 dark:text-gray-500">
+                        {todo.duration_minutes}分
+                      </p>
+                    </div>
+                    {todo.is_completed && (
+                      <svg className="h-3.5 w-3.5 flex-shrink-0 text-blue-500" fill="none" viewBox="0 0 12 12" stroke="currentColor" strokeWidth={2.5}>
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M2 6l3 3 5-5" />
+                      </svg>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
           )}
-        </div>
+        </>
       )}
 
       {/* ── 週間振り返りタブ ── */}
@@ -415,7 +435,7 @@ export default function TodoList({ initialTodos }: { initialTodos: Todo[] }) {
           <div className="mb-4 rounded-lg border border-green-200 bg-green-50 p-4 dark:border-green-700 dark:bg-green-900/20">
             <p className="text-3xl font-bold text-green-600 dark:text-green-400">
               {weeklyDone.length}
-              <span className="ml-1 text-lg font-normal text-green-500 dark:text-green-500">件</span>
+              <span className="ml-1 text-lg font-normal text-green-500">件</span>
             </p>
             <p className="text-sm text-gray-600 dark:text-gray-300">直近7日間で完了したタスク</p>
           </div>
@@ -431,22 +451,14 @@ export default function TodoList({ initialTodos }: { initialTodos: Todo[] }) {
             <div className="space-y-4">
               {weeklyDates.map((date) => (
                 <div key={date}>
-                  <p className="mb-2 text-xs font-semibold text-gray-500 dark:text-gray-400">
-                    {date}
-                  </p>
+                  <p className="mb-2 text-xs font-semibold text-gray-500 dark:text-gray-400">{date}</p>
                   <ul className="space-y-1">
                     {weeklyByDate[date].map((todo) => (
                       <li
                         key={todo.id}
                         className="flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-sm dark:border-gray-700 dark:bg-gray-800"
                       >
-                        <svg
-                          className="h-3.5 w-3.5 flex-shrink-0 text-green-500"
-                          fill="none"
-                          viewBox="0 0 12 12"
-                          stroke="currentColor"
-                          strokeWidth={2.5}
-                        >
+                        <svg className="h-3.5 w-3.5 flex-shrink-0 text-green-500" fill="none" viewBox="0 0 12 12" stroke="currentColor" strokeWidth={2.5}>
                           <path strokeLinecap="round" strokeLinejoin="round" d="M2 6l3 3 5-5" />
                         </svg>
                         <span className="text-gray-700 dark:text-gray-300">{todo.title}</span>
